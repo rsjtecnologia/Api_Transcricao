@@ -1,7 +1,9 @@
 # --- IMPORTS EXISTENTES ---
 from flask import Flask, request, jsonify, send_from_directory, send_file
 from werkzeug.utils import secure_filename
+from werkzeug.security import check_password_hash, generate_password_hash
 import os
+from dotenv import load_dotenv
 import time
 import ffmpeg
 import logging
@@ -14,13 +16,15 @@ import re
 import unicodedata
 import uuid
 import tempfile
+import hmac
+import jwt
 from PIL import Image  # <-- Já está aqui! (não precisa duplicar)
 import pdfplumber
 from pdf2image import convert_from_path
 import easyocr
 from docx import Document
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import numpy as np  # Adicione este! Necessário para o EasyOCR
 
 # --- NOVOS IMPORTS PARA QR CODE (adicione aqui) ---
@@ -35,6 +39,14 @@ from utils.cnpj_utils import (
     alphanum_to_numeric_expanded,
     numeric_to_alphanum
 )
+
+load_dotenv(
+    dotenv_path=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"),
+    override=True,
+)
+configured_owner_password = os.environ.pop("API_OWNER_PASSWORD", "")
+if configured_owner_password:
+    os.environ["API_OWNER_PASSWORD_HASH"] = generate_password_hash(configured_owner_password)
 
 
 # Inicializa o leitor EasyOCR (carrega uma vez, fora da rota)
@@ -98,6 +110,106 @@ app.config["IMAGES_FOLDER"] = IMAGES_FOLDER
 app.config["PDFS_FOLDER"] = PDFS_FOLDER
 app.config["DOCS_FOLDER"] = DOCS_FOLDER
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_SIZE 
+
+JWT_ISSUER = "api-transcricao"
+JWT_EXPIRATION_MINUTES = 30
+
+@app.before_request
+def require_jwt_for_api():
+    if (
+        request.method == "OPTIONS"
+        or request.path == "/auth/login"
+        or request.path == "/static/swagger.json"
+        or request.path == "/swagger"
+        or request.path.startswith("/swagger/")
+    ):
+        return None
+
+    owner_email = os.environ.get("API_OWNER_EMAIL", "").strip().lower()
+    jwt_secret = os.environ.get("API_JWT_SECRET", "")
+    if not owner_email or len(jwt_secret.encode("utf-8")) < 32:
+        logging.error("Autenticação não configurada: API_OWNER_EMAIL e uma API_JWT_SECRET com ao menos 32 bytes são obrigatórias.")
+        return jsonify({"error": "Autenticação não configurada no servidor."}), 503
+
+    authorization = request.headers.get("Authorization", "").strip()
+    if not authorization:
+        return jsonify({"error": "Token JWT obrigatório no cabeçalho Authorization."}), 401
+
+    scheme, separator, credentials = authorization.partition(" ")
+    if separator:
+        if scheme.lower() != "bearer":
+            return jsonify({"error": "Use o token JWT puro ou o esquema Bearer."}), 401
+        token = credentials.strip()
+    else:
+        token = authorization
+
+    if not token:
+        return jsonify({"error": "Token JWT obrigatório no cabeçalho Authorization."}), 401
+
+    try:
+        claims = jwt.decode(
+            token.strip(),
+            jwt_secret,
+            algorithms=["HS256"],
+            issuer=JWT_ISSUER,
+            options={"require": ["exp", "iat", "iss", "sub"]},
+        )
+    except jwt.ExpiredSignatureError:
+        return jsonify({"error": "Token expirado. Faça login novamente."}), 401
+    except jwt.InvalidTokenError:
+        return jsonify({"error": "Token inválido."}), 401
+
+    if not hmac.compare_digest(str(claims.get("sub", "")).lower(), owner_email):
+        return jsonify({"error": "Token não autorizado para este usuário."}), 403
+    return None
+
+@app.route("/auth/login", methods=["POST"])
+def auth_login():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Envie um JSON com email e password."}), 400
+
+    email = data.get("email")
+    password = data.get("password")
+    if not isinstance(email, str) or not isinstance(password, str) or not email or not password:
+        return jsonify({"error": "Os campos email e password são obrigatórios."}), 400
+
+    owner_email = os.environ.get("API_OWNER_EMAIL", "").strip().lower()
+    password_hash = os.environ.get("API_OWNER_PASSWORD_HASH", "")
+    jwt_secret = os.environ.get("API_JWT_SECRET", "")
+    if not owner_email or not password_hash or len(jwt_secret.encode("utf-8")) < 32:
+        logging.error(
+            "Login indisponível: configure API_OWNER_EMAIL, API_OWNER_PASSWORD_HASH e API_JWT_SECRET com ao menos 32 bytes."
+        )
+        return jsonify({"error": "Autenticação não configurada no servidor."}), 503
+
+    try:
+        password_valid = check_password_hash(password_hash, password)
+    except (ValueError, TypeError):
+        logging.error("API_OWNER_PASSWORD_HASH não contém um hash de senha válido.")
+        return jsonify({"error": "Autenticação não configurada corretamente no servidor."}), 503
+
+    email_valid = hmac.compare_digest(email.strip().lower(), owner_email)
+    if not email_valid or not password_valid:
+        return jsonify({"error": "Credenciais inválidas."}), 401
+
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(minutes=JWT_EXPIRATION_MINUTES)
+    token = jwt.encode(
+        {
+            "sub": owner_email,
+            "iss": JWT_ISSUER,
+            "iat": now,
+            "exp": expires_at,
+        },
+        jwt_secret,
+        algorithm="HS256",
+    )
+    return jsonify({
+        "access_token": token,
+        "token_type": "Bearer",
+        "expires_in": JWT_EXPIRATION_MINUTES * 60,
+    }), 200
 
 # Habilita o CORS
 CORS(app) 
@@ -1491,7 +1603,13 @@ SWAGGER_URL = "/swagger"
 # Nota: Você deve ter o arquivo swagger.json no diretório static/
 API_URL = "/static/swagger.json" 
 swaggerui_blueprint = get_swaggerui_blueprint(
-    SWAGGER_URL, API_URL, config={"app_name": "Transcrição e Extração de Mídia API"}
+    SWAGGER_URL,
+    API_URL,
+    config={
+        "app_name": "Transcrição e Extração de Mídia API",
+        "operationsSorter": "alpha",
+        "tagsSorter": "alpha",
+    },
 )
 app.register_blueprint(swaggerui_blueprint, url_prefix=SWAGGER_URL)
 

@@ -16,14 +16,261 @@
   "produces": [
     "application/json"
   ],
+  "securityDefinitions": {
+    "BearerAuth": {
+      "type": "apiKey",
+      "name": "Authorization",
+      "in": "header",
+      "description": "Informe somente o access_token. A API também aceita o formato Bearer <access_token>."
+    }
+  },
+  "security": [
+    {
+      "BearerAuth": []
+    }
+  ],
   "paths": {
-    "/upload": {
+    "/auth/login": {
+      "post": {
+        "tags": ["Autenticação"],
+        "summary": "Autentica o proprietário e emite um token JWT",
+        "description": "Envie o e-mail e a senha configurados no servidor. A rota não exige token.",
+        "security": [],
+        "consumes": ["application/json"],
+        "produces": ["application/json"],
+        "parameters": [
+          {
+            "in": "body",
+            "name": "credentials",
+            "required": true,
+            "schema": {
+              "type": "object",
+              "required": ["email", "password"],
+              "properties": {
+                "email": {"type": "string", "format": "email"},
+                "password": {"type": "string", "format": "password"}
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Autenticado. O token expira em 30 minutos.",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "access_token": {"type": "string"},
+                "token_type": {"type": "string", "example": "Bearer"},
+                "expires_in": {"type": "integer", "example": 1800}
+              }
+            }
+          },
+          "400": {"description": "E-mail ou senha ausentes."},
+          "401": {"description": "Credenciais inválidas."},
+          "503": {"description": "Autenticação não configurada no servidor."}
+        }
+      }
+    },
+    "/cnpj/alpha-to-numeric": {
       "post": {
         "tags": [
-          "Upload Vídeo"
+          "Conversão"
         ],
-        "summary": "Processa um vídeo enviado e retorna apenas as saídas selecionadas em um ZIP",
-        "description": "Envie o vídeo e escolha as saídas com mp4, mp3 e transcription (true/false). O campo compress_video (true/false) compacta o vídeo antes das extrações e, se mp4=true, inclui o MP4 compactado. Por padrão, as três saídas ficam ativadas e a compactação fica desativada.",
+        "summary": "Converte Alfanumérico para Numérico Expandido",
+        "parameters": [
+          {
+            "in": "body",
+            "name": "body",
+            "required": true,
+            "schema": {
+              "type": "object",
+              "properties": {
+                "cnpj": {
+                  "type": "string",
+                  "example": "12.ABC.345/01DE-35"
+                }
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sucesso"
+          }
+        }
+      }
+    },
+    "/cnpj/calcular-dv": {
+      "post": {
+        "tags": [
+          "CNPJ"
+        ],
+        "summary": "Calcula os DVs para uma base de 12 caracteres",
+        "parameters": [
+          {
+            "in": "body",
+            "name": "body",
+            "required": true,
+            "schema": {
+              "type": "object",
+              "properties": {
+                "base": {
+                  "type": "string",
+                  "example": "ABC123DEF456"
+                }
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sucesso"
+          }
+        }
+      }
+    },
+    "/cnpj/gerar": {
+      "get": {
+        "tags": [
+          "CNPJ"
+        ],
+        "summary": "Gera um CNPJ alfanumérico aleatório",
+        "parameters": [
+          {
+            "name": "formatado",
+            "in": "query",
+            "required": false,
+            "type": "boolean",
+            "default": false,
+            "description": "Se true, retorna com pontuação."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sucesso"
+          }
+        }
+      }
+    },
+    "/cnpj/gerar-lote": {
+      "get": {
+        "tags": [
+          "CNPJ"
+        ],
+        "summary": "Gera um lote de CNPJs alfanuméricos válidos",
+        "description": "Retorna uma lista de CNPJs alfanuméricos aleatórios que respeitam a nova norma da Receita Federal.",
+        "parameters": [
+          {
+            "name": "quantidade",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "default": 10,
+            "description": "Número de CNPJs a serem gerados (máximo sugerido: 100)."
+          },
+          {
+            "name": "formatado",
+            "in": "query",
+            "required": false,
+            "type": "boolean",
+            "default": false,
+            "description": "Se true, retorna os CNPJs com pontuação (XX.XXX.XXX/XXXX-XX)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lote de CNPJs gerado com sucesso.",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "quantidade": {
+                  "type": "integer"
+                },
+                "cnpjs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "example": "12ABC345000189"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Quantidade inválida solicitada."
+          }
+        }
+      }
+    },
+    "/cnpj/numeric-to-alpha": {
+      "post": {
+        "tags": [
+          "Conversão"
+        ],
+        "summary": "Converte Numérico para Alfanumérico (Gulosa)",
+        "parameters": [
+          {
+            "in": "body",
+            "name": "body",
+            "required": true,
+            "schema": {
+              "type": "object",
+              "properties": {
+                "numeric_cnpj": {
+                  "type": "string",
+                  "example": "12171819345012"
+                },
+                "strict": {
+                  "type": "boolean",
+                  "default": false
+                }
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sucesso"
+          }
+        }
+      }
+    },
+    "/cnpj/validar": {
+      "post": {
+        "tags": [
+          "CNPJ"
+        ],
+        "summary": "Valida a autenticidade de um CNPJ alfanumérico",
+        "parameters": [
+          {
+            "in": "body",
+            "name": "body",
+            "required": true,
+            "schema": {
+              "type": "object",
+              "properties": {
+                "cnpj": {
+                  "type": "string",
+                  "example": "12.ABC.345/01DE-35"
+                }
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sucesso"
+          }
+        }
+      }
+    },
+    "/convert_to_mp3": {
+      "post": {
+        "tags": [
+          "Conversão de Áudio"
+        ],
+        "summary": "Converte qualquer arquivo de áudio para MP3",
+        "description": "Recebe um arquivo de áudio em qualquer formato suportado pelo FFmpeg (ex: WAV, FLAC, OGG, M4A, etc.) e retorna o mesmo áudio convertido para MP3 com bitrate de 192kbps.",
         "consumes": [
           "multipart/form-data"
         ],
@@ -33,242 +280,77 @@
             "name": "file",
             "type": "file",
             "required": true,
-            "description": "Arquivo de vídeo para transcrição."
-          },
-          {
-            "in": "formData",
-            "name": "mp4",
-            "type": "boolean",
-            "required": false,
-            "default": true,
-            "description": "Incluir o vídeo no ZIP."
-          },
-          {
-            "in": "formData",
-            "name": "mp3",
-            "type": "boolean",
-            "required": false,
-            "default": true,
-            "description": "Incluir o áudio MP3 no ZIP."
-          },
-          {
-            "in": "formData",
-            "name": "transcription",
-            "type": "boolean",
-            "required": false,
-            "default": true,
-            "description": "Gerar e incluir a transcrição TXT."
-          },
-          {
-            "in": "formData",
-            "name": "compress_video",
-            "type": "boolean",
-            "required": false,
-            "default": false,
-            "description": "Compactar o vídeo antes da extração. Se mp4=true, inclui o resultado compactado."
+            "description": "Arquivo de áudio de entrada (qualquer formato compatível com FFmpeg)."
           }
         ],
         "responses": {
           "200": {
-            "description": "Pacote ZIP com vídeo, áudio e texto transcrito.",
+            "description": "Áudio convertido com sucesso.",
             "schema": {
-              "type": "file" 
-            },
-            "headers": {
-              "Content-Disposition": {
-                "type": "string",
-                "description": "Nome sugerido do arquivo para download (ex: 'nome_do_video_pacote.zip')"
-              }
+              "type": "file",
+              "description": "Arquivo MP3 resultante da conversão."
             }
           },
           "400": {
             "description": "Erro: nenhum arquivo enviado ou nome inválido."
           },
-          "415": {
-            "description": "Formato de arquivo não suportado."
-          },
           "500": {
-            "description": "Erro interno durante o processamento."
+            "description": "Erro interno durante a conversão (ex: formato não suportado, FFmpeg ausente, etc.)."
           }
         }
       }
     },
-    "/youtube": {
-      "post": {
+    "/download/{filename}": {
+      "get": {
         "tags": [
-          "YouTube - VOD Público"
+          "Downloads"
         ],
-        "summary": "Baixa e transcreve um vídeo público (VOD) do YouTube e retorna pacote ZIP",
-        "description": "Envie a URL no campo url e escolha os arquivos com mp4, mp3 e transcription (true/false). Se omitir as flags, retorna os três.",
-        "consumes": [
-          "application/json"
-        ],
+        "summary": "Baixa a transcrição ou texto extraído em texto puro (.txt)",
+        "description": "Retorna o arquivo de texto gerado a partir de um vídeo, imagem, PDF ou documento.",
         "parameters": [
           {
-            "in": "body",
-            "name": "youtube_data",
-            "description": "URL do vídeo do YouTube.",
+            "in": "path",
+            "name": "filename",
+            "type": "string",
             "required": true,
-            "schema": {
-              "type": "object",
-              "properties": {
-                "url": {
-                  "type": "string",
-                  "example": "https://www.youtube.com/watch?v=abcd1234",
-                  "description": "URL completa do vídeo do YouTube (ex: watch?v=)."
-                },
-                "mp4": {"type": "boolean", "default": true, "description": "Incluir vídeo MP4 no ZIP."},
-                "mp3": {"type": "boolean", "default": true, "description": "Incluir áudio MP3 no ZIP."},
-                "transcription": {"type": "boolean", "default": true, "description": "Incluir transcrição TXT no ZIP."}
-              },
-              "required": [
-                "url"
-              ]
-            }
+            "description": "Nome base do arquivo de saída (ex: 'titulo_do_video', sem a extensão '.txt')"
           }
         ],
         "responses": {
           "200": {
-            "description": "Pacote ZIP com vídeo, áudio MP3 e texto transcrito.",
-            "schema": {
-              "type": "file"
-            },
-            "headers": {
-              "Content-Disposition": {
-                "type": "string",
-                "description": "Nome sugerido do arquivo para download (ex: 'nome_do_video_pacote.zip')"
-              }
-            }
+            "description": "Arquivo .txt baixado com sucesso."
           },
-          "400": {
-            "description": "Erro: URL não fornecida ou inválida."
-          },
-          "500": {
-            "description": "Erro ao baixar ou processar o vídeo."
+          "404": {
+            "description": "Arquivo não encontrado."
           }
         }
       }
     },
-    "/youtube_short": {
-      "post": {
+    "/download_audio/{filename}": {
+      "get": {
         "tags": [
-          "YouTube - VOD Shorts"
+          "Downloads"
         ],
-        "summary": "Baixa e transcreve um Short do YouTube",
-        "description": "Envie a URL no campo url e escolha os arquivos com mp4, mp3 e transcription (true/false). Se omitir as flags, retorna os três.",
-        "consumes": [
-          "application/json"
-        ],
-        "produces": [
-          "application/zip"
-        ],
+        "summary": "Baixa o áudio extraído em formato MP3",
+        "description": "Converte o áudio WAV extraído do vídeo para MP3 e disponibiliza para download.",
         "parameters": [
           {
-            "in": "body",
-            "name": "data",
+            "in": "path",
+            "name": "filename",
+            "type": "string",
             "required": true,
-            "schema": {
-              "type": "object",
-              "properties": {
-                "url": {
-                  "type": "string",
-                  "example": "https://www.youtube.com/shorts/KlNBpj4DOrc",
-                  "description": "URL completa do Short do YouTube."
-                },
-                "mp4": {"type": "boolean", "default": true, "description": "Incluir vídeo MP4 no ZIP."},
-                "mp3": {"type": "boolean", "default": true, "description": "Incluir áudio MP3 no ZIP."},
-                "transcription": {"type": "boolean", "default": true, "description": "Incluir transcrição TXT no ZIP."}
-              },
-              "required": [
-                "url"
-              ]
-            }
+            "description": "Nome base do arquivo de áudio (ex: 'titulo_do_video', sem a extensão)"
           }
         ],
         "responses": {
           "200": {
-            "description": "Pacote ZIP com vídeo, áudio e texto transcrito.",
-            "schema": {
-              "type": "file"
-            },
-            "headers": {
-              "Content-Disposition": {
-                "type": "string",
-                "description": "Nome sugerido do arquivo para download (ex: 'titulo_do_short_pacote.zip')"
-              }
-            }
+            "description": "Arquivo .mp3 baixado com sucesso."
           },
-          "400": {
-            "description": "Erro: URL não fornecida ou inválida."
+          "404": {
+            "description": "Áudio original não encontrado."
           },
           "500": {
-            "description": "Erro ao baixar, processar ou empacotar o conteúdo."
-          }
-        }
-      }
-    },
-    "/youtube_private": {
-      "post": {
-        "tags": [
-          "YouTube - VOD Privado"
-        ],
-        "summary": "Baixa e transcreve um vídeo VOD privado do YouTube",
-        "description": "Envie a URL no campo url e escolha os arquivos com mp4, mp3 e transcription (true/false). Se omitir as flags, retorna os três. O campo cookies recebe o caminho do arquivo de cookies.",
-        "consumes": [
-          "application/json"
-        ],
-        "parameters": [
-          {
-            "in": "body",
-            "name": "private_video_data",
-            "description": "URL do vídeo privado e caminho do arquivo de cookies.",
-            "required": true,
-            "schema": {
-              "type": "object",
-              "properties": {
-                "url": {
-                  "type": "string",
-                  "example": "https://www.youtube.com/watch?v=privado123",
-                  "description": "URL do vídeo privado no YouTube."
-                },
-                "cookies": {
-                  "type": "string",
-                  "example": "./cookies.txt",
-                  "description": "(Opcional) Caminho para o arquivo de cookies no formato Netscape. Necessário para vídeos privados."
-                },
-                "mp4": {"type": "boolean", "default": true, "description": "Incluir vídeo MP4 no ZIP."},
-                "mp3": {"type": "boolean", "default": true, "description": "Incluir áudio MP3 no ZIP."},
-                "transcription": {"type": "boolean", "default": true, "description": "Incluir transcrição TXT no ZIP."}
-              },
-              "required": [
-                "url"
-              ]
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Transcrição concluída com sucesso.",
-            "schema": {
-              "type": "object",
-              "properties": {
-                "filename": {
-                  "type": "string"
-                },
-                "transcription": {
-                  "type": "string"
-                },
-                "processing_time_seconds": {
-                  "type": "number"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "URL ausente ou arquivo de cookies não encontrado."
-          },
-          "500": {
-            "description": "Erro ao baixar ou processar o vídeo."
+            "description": "Erro ao converter ou processar o áudio."
           }
         }
       }
@@ -338,139 +420,215 @@
         }
       }
     },
-    "/youtube_live": {
+    "/qrcode/documento": {
+      "post": {
+        "tags": ["QR Code"],
+        "summary": "Gera QR Code Pix usando CPF ou CNPJ",
+        "consumes": ["multipart/form-data"],
+        "parameters": [
+          {"in": "formData", "name": "data", "type": "string", "required": true, "description": "CPF com 11 dígitos ou CNPJ com 14 dígitos."},
+          {"in": "formData", "name": "nome", "type": "string", "required": false, "description": "Nome do recebedor."},
+          {"in": "formData", "name": "cidade", "type": "string", "required": false, "description": "Cidade do recebedor."},
+          {"in": "formData", "name": "logo", "type": "file", "required": false, "description": "Logo opcional para o centro do QR Code."}
+        ],
+        "responses": {
+          "200": {"description": "Imagem PNG do QR Code Pix.", "schema": {"type": "file"}},
+          "400": {"description": "Campo ausente ou documento com quantidade de dígitos inválida."},
+          "500": {"description": "Erro ao gerar o QR Code."}
+        }
+      }
+    },
+    "/qrcode/email": {
+      "post": {
+        "tags": ["QR Code"],
+        "summary": "Gera QR Code Pix usando e-mail",
+        "consumes": ["multipart/form-data"],
+        "parameters": [
+          {"in": "formData", "name": "data", "type": "string", "required": true, "description": "E-mail usado como chave Pix."},
+          {"in": "formData", "name": "nome", "type": "string", "required": false, "description": "Nome do recebedor."},
+          {"in": "formData", "name": "cidade", "type": "string", "required": false, "description": "Cidade do recebedor."},
+          {"in": "formData", "name": "logo", "type": "file", "required": false, "description": "Logo opcional para o centro do QR Code."}
+        ],
+        "responses": {
+          "200": {"description": "Imagem PNG do QR Code Pix.", "schema": {"type": "file"}},
+          "400": {"description": "Campo ausente ou e-mail inválido."},
+          "500": {"description": "Erro ao gerar o QR Code."}
+        }
+      }
+    },
+    "/qrcode/telefone": {
+      "post": {
+        "tags": ["QR Code"],
+        "summary": "Gera QR Code Pix usando telefone",
+        "consumes": ["multipart/form-data"],
+        "parameters": [
+          {"in": "formData", "name": "data", "type": "string", "required": true, "description": "Telefone com DDD: 10 dígitos (fixo) ou 11 dígitos (móvel)."},
+          {"in": "formData", "name": "nome", "type": "string", "required": false, "description": "Nome do recebedor."},
+          {"in": "formData", "name": "cidade", "type": "string", "required": false, "description": "Cidade do recebedor."},
+          {"in": "formData", "name": "logo", "type": "file", "required": false, "description": "Logo opcional para o centro do QR Code."}
+        ],
+        "responses": {
+          "200": {"description": "Imagem PNG do QR Code Pix.", "schema": {"type": "file"}},
+          "400": {"description": "Campo ausente ou telefone inválido."},
+          "500": {"description": "Erro ao gerar o QR Code."}
+        }
+      }
+    },
+    "/qrcode/url": {
       "post": {
         "tags": [
-          "YouTube - Live Stream"
+          "QR Code"
         ],
-        "summary": "Grava, baixa o áudio e transcreve um Live Stream do YouTube",
-        "description": "Recebe uma URL de uma live stream e a duração da gravação (em segundos). A API grava apenas o áudio, transcreve o segmento gravado e retorna o texto. O limite máximo de gravação é 3600 segundos (1 hora).",
+        "summary": "Gera QR Code a partir de uma URL",
+        "description": "Recebe uma URL e opcionalmente um logo personalizado. Gera um QR Code PNG com logo centralizado e fundo transparente.",
         "consumes": [
-          "application/json"
+          "multipart/form-data"
         ],
         "parameters": [
           {
-            "in": "body",
-            "name": "live_data",
-            "description": "URL da Live e duração da gravação.",
+            "in": "formData",
+            "name": "data",
+            "type": "string",
             "required": true,
-            "schema": {
-              "type": "object",
-              "properties": {
-                "url": {
-                  "type": "string",
-                  "example": " https://www.youtube.com/watch?v=live_stream_id",
-                  "description": "URL completa da live stream do YouTube."
-                },
-                "duration_seconds": {
-                  "type": "integer",
-                  "example": 300,
-                  "description": "Duração da gravação em segundos (máximo 3600)."
-                },
-                "cookies": {
-                  "type": "string",
-                  "example": "./cookies.txt",
-                  "description": "(Opcional) Caminho para o arquivo de cookies. Necessário para lives restritas."
-                }
-              },
-              "required": [
-                "url",
-                "duration_seconds"
-              ]
-            }
+            "description": "URL completa (ex: https://meusite.com)"
+          },
+          {
+            "in": "formData",
+            "name": "logo",
+            "type": "file",
+            "required": false,
+            "description": "Logo opcional (PNG com fundo transparente). Se não informado, usa o logo padrão."
           }
         ],
         "responses": {
           "200": {
-            "description": "Gravação e transcrição concluídas.",
+            "description": "Imagem PNG do QR Code gerada com sucesso.",
+            "schema": {
+              "type": "file"
+            }
+          },
+          "400": {
+            "description": "Dados ausentes ou inválidos."
+          },
+          "500": {
+            "description": "Erro interno ao gerar QR Code."
+          }
+        }
+      }
+    },
+    "/upload": {
+      "post": {
+        "tags": [
+          "Upload Vídeo"
+        ],
+        "summary": "Processa um vídeo enviado e retorna apenas as saídas selecionadas em um ZIP",
+        "description": "Envie o vídeo e escolha as saídas com mp4, mp3 e transcription (true/false). O campo compress_video (true/false) compacta o vídeo antes das extrações e, se mp4=true, inclui o MP4 compactado. Por padrão, as três saídas ficam ativadas e a compactação fica desativada.",
+        "consumes": [
+          "multipart/form-data"
+        ],
+        "parameters": [
+          {
+            "in": "formData",
+            "name": "file",
+            "type": "file",
+            "required": true,
+            "description": "Arquivo de vídeo para transcrição."
+          },
+          {
+            "in": "formData",
+            "name": "mp4",
+            "type": "boolean",
+            "required": false,
+            "default": true,
+            "description": "Incluir o vídeo no ZIP."
+          },
+          {
+            "in": "formData",
+            "name": "mp3",
+            "type": "boolean",
+            "required": false,
+            "default": true,
+            "description": "Incluir o áudio MP3 no ZIP."
+          },
+          {
+            "in": "formData",
+            "name": "transcription",
+            "type": "boolean",
+            "required": false,
+            "default": true,
+            "description": "Gerar e incluir a transcrição TXT."
+          },
+          {
+            "in": "formData",
+            "name": "compress_video",
+            "type": "boolean",
+            "required": false,
+            "default": false,
+            "description": "Compactar o vídeo antes da extração. Se mp4=true, inclui o resultado compactado."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pacote ZIP com vídeo, áudio e texto transcrito.",
+            "schema": {
+              "type": "file"
+            },
+            "headers": {
+              "Content-Disposition": {
+                "type": "string",
+                "description": "Nome sugerido do arquivo para download (ex: 'nome_do_video_pacote.zip')"
+              }
+            }
+          },
+          "400": {
+            "description": "Erro: nenhum arquivo enviado ou nome inválido."
+          },
+          "415": {
+            "description": "Formato de arquivo não suportado."
+          },
+          "500": {
+            "description": "Erro interno durante o processamento."
+          }
+        }
+      }
+    },
+    "/upload_doc": {
+      "post": {
+        "tags": [
+          "OCR e Texto"
+        ],
+        "summary": "Extrai texto de um documento DOC ou DOCX",
+        "description": "Processa documentos Word (.doc/.docx) e extrai todo o conteúdo textual.",
+        "consumes": [
+          "multipart/form-data"
+        ],
+        "parameters": [
+          {
+            "in": "formData",
+            "name": "file",
+            "type": "file",
+            "required": true,
+            "description": "Documento Word (.doc ou .docx)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Texto extraído com sucesso.",
             "schema": {
               "type": "object",
               "properties": {
-                "filename": {
+                "text": {
                   "type": "string",
-                  "description": "Nome do arquivo de áudio gravado."
-                },
-                "transcription": {
-                  "type": "string",
-                  "description": "Texto transcrito do segmento gravado da live."
-                },
-                "recording_duration_seconds": {
-                  "type": "integer",
-                  "description": "Duração do segmento gravado (em segundos)."
-                },
-                "download_time_seconds": {
-                  "type": "number",
-                  "format": "float",
-                  "description": "Tempo gasto no download/gravação."
-                },
-                "transcription_time_seconds": {
-                  "type": "number",
-                  "format": "float",
-                  "description": "Tempo gasto na transcrição."
+                  "description": "Texto extraído do documento."
                 }
               }
             }
           },
           "400": {
-            "description": "Erro: URL e/ou duração ausentes."
+            "description": "Erro no envio do arquivo."
           },
           "500": {
-            "description": "Erro ao gravar ou processar a live."
-          }
-        }
-      }
-    },
-    "/download/{filename}": {
-      "get": {
-        "tags": [
-          "Downloads"
-        ],
-        "summary": "Baixa a transcrição ou texto extraído em texto puro (.txt)",
-        "description": "Retorna o arquivo de texto gerado a partir de um vídeo, imagem, PDF ou documento.",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "filename",
-            "type": "string",
-            "required": true,
-            "description": "Nome base do arquivo de saída (ex: 'titulo_do_video', sem a extensão '.txt')"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Arquivo .txt baixado com sucesso."
-          },
-          "404": {
-            "description": "Arquivo não encontrado."
-          }
-        }
-      }
-    },
-    "/download_audio/{filename}": {
-      "get": {
-        "tags": [
-          "Downloads"
-        ],
-        "summary": "Baixa o áudio extraído em formato MP3",
-        "description": "Converte o áudio WAV extraído do vídeo para MP3 e disponibiliza para download.",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "filename",
-            "type": "string",
-            "required": true,
-            "description": "Nome base do arquivo de áudio (ex: 'titulo_do_video', sem a extensão)"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Arquivo .mp3 baixado com sucesso."
-          },
-          "404": {
-            "description": "Áudio original não encontrado."
-          },
-          "500": {
-            "description": "Erro ao converter ou processar o áudio."
+            "description": "Erro ao processar o documento."
           }
         }
       }
@@ -557,368 +715,264 @@
         }
       }
     },
-    "/upload_doc": {
+    "/youtube": {
       "post": {
         "tags": [
-          "OCR e Texto"
+          "YouTube - VOD Público"
         ],
-        "summary": "Extrai texto de um documento DOC ou DOCX",
-        "description": "Processa documentos Word (.doc/.docx) e extrai todo o conteúdo textual.",
+        "summary": "Baixa e transcreve um vídeo público (VOD) do YouTube e retorna pacote ZIP",
+        "description": "Envie a URL no campo url e escolha os arquivos com mp4, mp3 e transcription (true/false). Se omitir as flags, retorna os três.",
         "consumes": [
-          "multipart/form-data"
+          "application/json"
         ],
         "parameters": [
           {
-            "in": "formData",
-            "name": "file",
-            "type": "file",
+            "in": "body",
+            "name": "youtube_data",
+            "description": "URL do vídeo do YouTube.",
             "required": true,
-            "description": "Documento Word (.doc ou .docx)"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Texto extraído com sucesso.",
             "schema": {
               "type": "object",
               "properties": {
-                "text": {
+                "url": {
                   "type": "string",
-                  "description": "Texto extraído do documento."
-                }
-              }
+                  "example": "https://www.youtube.com/watch?v=abcd1234",
+                  "description": "URL completa do vídeo do YouTube (ex: watch?v=)."
+                },
+                "mp4": {"type": "boolean", "default": true, "description": "Incluir vídeo MP4 no ZIP."},
+                "mp3": {"type": "boolean", "default": true, "description": "Incluir áudio MP3 no ZIP."},
+                "transcription": {"type": "boolean", "default": true, "description": "Incluir transcrição TXT no ZIP."}
+              },
+              "required": [
+                "url"
+              ]
             }
-          },
-          "400": {
-            "description": "Erro no envio do arquivo."
-          },
-          "500": {
-            "description": "Erro ao processar o documento."
-          }
-        }
-      }
-    },
-    "/qrcode/url": {
-      "post": {
-        "tags": [
-          "QR Code"
-        ],
-        "summary": "Gera QR Code a partir de uma URL",
-        "description": "Recebe uma URL e opcionalmente um logo personalizado. Gera um QR Code PNG com logo centralizado e fundo transparente.",
-        "consumes": [
-          "multipart/form-data"
-        ],
-        "parameters": [
-          {
-            "in": "formData",
-            "name": "data",
-            "type": "string",
-            "required": true,
-            "description": "URL completa (ex: https://meusite.com)"
-          },
-          {
-            "in": "formData",
-            "name": "logo",
-            "type": "file",
-            "required": false,
-            "description": "Logo opcional (PNG com fundo transparente). Se não informado, usa o logo padrão."
           }
         ],
         "responses": {
           "200": {
-            "description": "Imagem PNG do QR Code gerada com sucesso.",
+            "description": "Pacote ZIP com vídeo, áudio MP3 e texto transcrito.",
             "schema": {
               "type": "file"
+            },
+            "headers": {
+              "Content-Disposition": {
+                "type": "string",
+                "description": "Nome sugerido do arquivo para download (ex: 'nome_do_video_pacote.zip')"
+              }
             }
           },
           "400": {
-            "description": "Dados ausentes ou inválidos."
+            "description": "Erro: URL não fornecida ou inválida."
           },
           "500": {
-            "description": "Erro interno ao gerar QR Code."
+            "description": "Erro ao baixar ou processar o vídeo."
           }
         }
       }
     },
-    "/qrcode/email": {
-      "post": {
-        "tags": ["QR Code"],
-        "summary": "Gera QR Code Pix usando e-mail",
-        "consumes": ["multipart/form-data"],
-        "parameters": [
-          {"in": "formData", "name": "data", "type": "string", "required": true, "description": "E-mail usado como chave Pix."},
-          {"in": "formData", "name": "nome", "type": "string", "required": false, "description": "Nome do recebedor."},
-          {"in": "formData", "name": "cidade", "type": "string", "required": false, "description": "Cidade do recebedor."},
-          {"in": "formData", "name": "logo", "type": "file", "required": false, "description": "Logo opcional para o centro do QR Code."}
-        ],
-        "responses": {
-          "200": {"description": "Imagem PNG do QR Code Pix.", "schema": {"type": "file"}},
-          "400": {"description": "Campo ausente ou e-mail inválido."},
-          "500": {"description": "Erro ao gerar o QR Code."}
-        }
-      }
-    },
-    "/qrcode/documento": {
-      "post": {
-        "tags": ["QR Code"],
-        "summary": "Gera QR Code Pix usando CPF ou CNPJ",
-        "consumes": ["multipart/form-data"],
-        "parameters": [
-          {"in": "formData", "name": "data", "type": "string", "required": true, "description": "CPF com 11 dígitos ou CNPJ com 14 dígitos."},
-          {"in": "formData", "name": "nome", "type": "string", "required": false, "description": "Nome do recebedor."},
-          {"in": "formData", "name": "cidade", "type": "string", "required": false, "description": "Cidade do recebedor."},
-          {"in": "formData", "name": "logo", "type": "file", "required": false, "description": "Logo opcional para o centro do QR Code."}
-        ],
-        "responses": {
-          "200": {"description": "Imagem PNG do QR Code Pix.", "schema": {"type": "file"}},
-          "400": {"description": "Campo ausente ou documento com quantidade de dígitos inválida."},
-          "500": {"description": "Erro ao gerar o QR Code."}
-        }
-      }
-    },
-    "/qrcode/telefone": {
-      "post": {
-        "tags": ["QR Code"],
-        "summary": "Gera QR Code Pix usando telefone",
-        "consumes": ["multipart/form-data"],
-        "parameters": [
-          {"in": "formData", "name": "data", "type": "string", "required": true, "description": "Telefone com DDD: 10 dígitos (fixo) ou 11 dígitos (móvel)."},
-          {"in": "formData", "name": "nome", "type": "string", "required": false, "description": "Nome do recebedor."},
-          {"in": "formData", "name": "cidade", "type": "string", "required": false, "description": "Cidade do recebedor."},
-          {"in": "formData", "name": "logo", "type": "file", "required": false, "description": "Logo opcional para o centro do QR Code."}
-        ],
-        "responses": {
-          "200": {"description": "Imagem PNG do QR Code Pix.", "schema": {"type": "file"}},
-          "400": {"description": "Campo ausente ou telefone inválido."},
-          "500": {"description": "Erro ao gerar o QR Code."}
-        }
-      }
-    },
-    "/convert_to_mp3": {
+    "/youtube_live": {
       "post": {
         "tags": [
-          "Conversão de Áudio"
+          "YouTube - Live Stream"
         ],
-        "summary": "Converte qualquer arquivo de áudio para MP3",
-        "description": "Recebe um arquivo de áudio em qualquer formato suportado pelo FFmpeg (ex: WAV, FLAC, OGG, M4A, etc.) e retorna o mesmo áudio convertido para MP3 com bitrate de 192kbps.",
+        "summary": "Grava, baixa o áudio e transcreve um Live Stream do YouTube",
+        "description": "Recebe uma URL de uma live stream e a duração da gravação (em segundos). A API grava apenas o áudio, transcreve o segmento gravado e retorna o texto. O limite máximo de gravação é 3600 segundos (1 hora).",
         "consumes": [
-          "multipart/form-data"
+          "application/json"
         ],
         "parameters": [
           {
-            "in": "formData",
-            "name": "file",
-            "type": "file",
+            "in": "body",
+            "name": "live_data",
+            "description": "URL da Live e duração da gravação.",
             "required": true,
-            "description": "Arquivo de áudio de entrada (qualquer formato compatível com FFmpeg)."
+            "schema": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "example": " https://www.youtube.com/watch?v=live_stream_id",
+                  "description": "URL completa da live stream do YouTube."
+                },
+                "duration_seconds": {
+                  "type": "integer",
+                  "example": 300,
+                  "description": "Duração da gravação em segundos (máximo 3600)."
+                },
+                "cookies": {
+                  "type": "string",
+                  "example": "./cookies.txt",
+                  "description": "(Opcional) Caminho para o arquivo de cookies. Necessário para lives restritas."
+                }
+              },
+              "required": [
+                "url",
+                "duration_seconds"
+              ]
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Áudio convertido com sucesso.",
+            "description": "Gravação e transcrição concluídas.",
             "schema": {
-              "type": "file",
-              "description": "Arquivo MP3 resultante da conversão."
+              "type": "object",
+              "properties": {
+                "filename": {
+                  "type": "string",
+                  "description": "Nome do arquivo de áudio gravado."
+                },
+                "transcription": {
+                  "type": "string",
+                  "description": "Texto transcrito do segmento gravado da live."
+                },
+                "recording_duration_seconds": {
+                  "type": "integer",
+                  "description": "Duração do segmento gravado (em segundos)."
+                },
+                "download_time_seconds": {
+                  "type": "number",
+                  "format": "float",
+                  "description": "Tempo gasto no download/gravação."
+                },
+                "transcription_time_seconds": {
+                  "type": "number",
+                  "format": "float",
+                  "description": "Tempo gasto na transcrição."
+                }
+              }
             }
           },
           "400": {
-            "description": "Erro: nenhum arquivo enviado ou nome inválido."
+            "description": "Erro: URL e/ou duração ausentes."
           },
           "500": {
-            "description": "Erro interno durante a conversão (ex: formato não suportado, FFmpeg ausente, etc.)."
+            "description": "Erro ao gravar ou processar a live."
           }
         }
       }
     },
-    "/cnpj/gerar": {
-      "get": {
+    "/youtube_private": {
+      "post": {
         "tags": [
-          "CNPJ"
+          "YouTube - VOD Privado"
         ],
-        "summary": "Gera um CNPJ alfanumérico aleatório",
+        "summary": "Baixa e transcreve um vídeo VOD privado do YouTube",
+        "description": "Envie a URL no campo url e escolha os arquivos com mp4, mp3 e transcription (true/false). Se omitir as flags, retorna os três. O campo cookies recebe o caminho do arquivo de cookies.",
+        "consumes": [
+          "application/json"
+        ],
         "parameters": [
           {
-            "name": "formatado",
-            "in": "query",
-            "required": false,
-            "type": "boolean",
-            "default": false,
-            "description": "Se true, retorna com pontuação."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Sucesso"
-          }
-        }
-      }
-    },
-    "/cnpj/gerar-lote": {
-      "get": {
-        "tags": [
-          "CNPJ"
-        ],
-        "summary": "Gera um lote de CNPJs alfanuméricos válidos",
-        "description": "Retorna uma lista de CNPJs alfanuméricos aleatórios que respeitam a nova norma da Receita Federal.",
-        "parameters": [
-          {
-            "name": "quantidade",
-            "in": "query",
-            "required": false,
-            "type": "integer",
-            "default": 10,
-            "description": "Número de CNPJs a serem gerados (máximo sugerido: 100)."
-          },
-          {
-            "name": "formatado",
-            "in": "query",
-            "required": false,
-            "type": "boolean",
-            "default": false,
-            "description": "Se true, retorna os CNPJs com pontuação (XX.XXX.XXX/XXXX-XX)."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Lote de CNPJs gerado com sucesso.",
+            "in": "body",
+            "name": "private_video_data",
+            "description": "URL do vídeo privado e caminho do arquivo de cookies.",
+            "required": true,
             "schema": {
               "type": "object",
               "properties": {
-                "quantidade": {
-                  "type": "integer"
+                "url": {
+                  "type": "string",
+                  "example": "https://www.youtube.com/watch?v=privado123",
+                  "description": "URL do vídeo privado no YouTube."
                 },
-                "cnpjs": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "example": "12ABC345000189"
-                  }
+                "cookies": {
+                  "type": "string",
+                  "example": "./cookies.txt",
+                  "description": "(Opcional) Caminho para o arquivo de cookies no formato Netscape. Necessário para vídeos privados."
+                },
+                "mp4": {"type": "boolean", "default": true, "description": "Incluir vídeo MP4 no ZIP."},
+                "mp3": {"type": "boolean", "default": true, "description": "Incluir áudio MP3 no ZIP."},
+                "transcription": {"type": "boolean", "default": true, "description": "Incluir transcrição TXT no ZIP."}
+              },
+              "required": [
+                "url"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Transcrição concluída com sucesso.",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "filename": {
+                  "type": "string"
+                },
+                "transcription": {
+                  "type": "string"
+                },
+                "processing_time_seconds": {
+                  "type": "number"
                 }
               }
             }
           },
           "400": {
-            "description": "Quantidade inválida solicitada."
+            "description": "URL ausente ou arquivo de cookies não encontrado."
+          },
+          "500": {
+            "description": "Erro ao baixar ou processar o vídeo."
           }
         }
       }
     },
-    "/cnpj/validar": {
+    "/youtube_short": {
       "post": {
         "tags": [
-          "CNPJ"
+          "YouTube - VOD Shorts"
         ],
-        "summary": "Valida a autenticidade de um CNPJ alfanumérico",
+        "summary": "Baixa e transcreve um Short do YouTube",
+        "description": "Envie a URL no campo url e escolha os arquivos com mp4, mp3 e transcription (true/false). Se omitir as flags, retorna os três.",
+        "consumes": [
+          "application/json"
+        ],
+        "produces": [
+          "application/zip"
+        ],
         "parameters": [
           {
             "in": "body",
-            "name": "body",
+            "name": "data",
             "required": true,
             "schema": {
               "type": "object",
               "properties": {
-                "cnpj": {
+                "url": {
                   "type": "string",
-                  "example": "12.ABC.345/01DE-35"
-                }
-              }
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Sucesso"
-          }
-        }
-      }
-    },
-    "/cnpj/calcular-dv": {
-      "post": {
-        "tags": [
-          "CNPJ"
-        ],
-        "summary": "Calcula os DVs para uma base de 12 caracteres",
-        "parameters": [
-          {
-            "in": "body",
-            "name": "body",
-            "required": true,
-            "schema": {
-              "type": "object",
-              "properties": {
-                "base": {
-                  "type": "string",
-                  "example": "ABC123DEF456"
-                }
-              }
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Sucesso"
-          }
-        }
-      }
-    },
-    "/cnpj/alpha-to-numeric": {
-      "post": {
-        "tags": [
-          "Conversão"
-        ],
-        "summary": "Converte Alfanumérico para Numérico Expandido",
-        "parameters": [
-          {
-            "in": "body",
-            "name": "body",
-            "required": true,
-            "schema": {
-              "type": "object",
-              "properties": {
-                "cnpj": {
-                  "type": "string",
-                  "example": "12.ABC.345/01DE-35"
-                }
-              }
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Sucesso"
-          }
-        }
-      }
-    },
-    "/cnpj/numeric-to-alpha": {
-      "post": {
-        "tags": [
-          "Conversão"
-        ],
-        "summary": "Converte Numérico para Alfanumérico (Gulosa)",
-        "parameters": [
-          {
-            "in": "body",
-            "name": "body",
-            "required": true,
-            "schema": {
-              "type": "object",
-              "properties": {
-                "numeric_cnpj": {
-                  "type": "string",
-                  "example": "12171819345012"
+                  "example": "https://www.youtube.com/shorts/KlNBpj4DOrc",
+                  "description": "URL completa do Short do YouTube."
                 },
-                "strict": {
-                  "type": "boolean",
-                  "default": false
-                }
-              }
+                "mp4": {"type": "boolean", "default": true, "description": "Incluir vídeo MP4 no ZIP."},
+                "mp3": {"type": "boolean", "default": true, "description": "Incluir áudio MP3 no ZIP."},
+                "transcription": {"type": "boolean", "default": true, "description": "Incluir transcrição TXT no ZIP."}
+              },
+              "required": [
+                "url"
+              ]
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "Sucesso"
+            "description": "Pacote ZIP com vídeo, áudio e texto transcrito.",
+            "schema": {
+              "type": "file"
+            },
+            "headers": {
+              "Content-Disposition": {
+                "type": "string",
+                "description": "Nome sugerido do arquivo para download (ex: 'titulo_do_short_pacote.zip')"
+              }
+            }
+          },
+          "400": {
+            "description": "Erro: URL não fornecida ou inválida."
+          },
+          "500": {
+            "description": "Erro ao baixar, processar ou empacotar o conteúdo."
           }
         }
       }

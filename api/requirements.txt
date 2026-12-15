@@ -34,6 +34,7 @@ pdf2image
 pdfminer.six
 pdfplumber
 pillow
+PyJWT
 pyclipper
 pycparser
 pydub
@@ -41,6 +42,7 @@ pypdfium2
 pytesseract
 python-bidi
 python-docx
+python-dotenv
 pytube
 PyYAML
 qrcode
