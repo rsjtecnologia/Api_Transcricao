@@ -11,6 +11,9 @@ from flask_swagger_ui import get_swaggerui_blueprint
 import yt_dlp
 import warnings 
 import re 
+import unicodedata
+import uuid
+import tempfile
 from PIL import Image  # <-- Já está aqui! (não precisa duplicar)
 import pdfplumber
 from pdf2image import convert_from_path
@@ -74,6 +77,19 @@ except Exception as e:
     logging.error(f"ERRO CRÍTICO: Não foi possível carregar o modelo Whisper. As funções de transcrição não funcionarão. Detalhes: {e}")
     model = None
 
+social_model = None
+social_model_lock = threading.Lock()
+
+def get_social_model():
+    global social_model
+    if social_model is None:
+        with social_model_lock:
+            if social_model is None:
+                logging.info("Carregando modelo Whisper 'base' para vídeos do YouTube/Facebook.")
+                social_model = load_model("base")
+                logging.info("Modelo Whisper 'base' carregado.")
+    return social_model
+
 app = Flask(__name__)
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 app.config["AUDIO_FOLDER"] = AUDIO_FOLDER
@@ -102,6 +118,7 @@ def convert_to_mp3_tovideo(input_path: str, output_path: str):
     if not os.path.exists(input_path):
         raise FileNotFoundError(f"Arquivo de entrada não encontrado: {input_path}")
 
+    started_at = time.time()
     logging.info(f"Iniciando conversão de {input_path} para {output_path}")
     try:
         (
@@ -109,7 +126,7 @@ def convert_to_mp3_tovideo(input_path: str, output_path: str):
             .output(output_path, format="mp3", audio_bitrate="192k")
             .run(overwrite_output=True, capture_stdout=True, capture_stderr=True)
         )
-        logging.info(f"Áudio convertido para MP3: {output_path}")
+        logging.info("Áudio convertido para MP3: %s (%.1fs)", output_path, time.time() - started_at)
     except ffmpeg.Error as e:
         error_details = e.stderr.decode() if e.stderr else "Detalhes não disponíveis."
         logging.error(f"Erro ao converter áudio para MP3 com FFmpeg: {error_details}")
@@ -258,24 +275,271 @@ def sanitize_filename(filename):
     sanitized = re.sub(r"[\s]+", "_", sanitized).strip("_")
     return sanitized[:100]
 
+def make_short_filename(title):
+    """Gera um identificador curto, ASCII e único a partir das iniciais do título."""
+    normalized_title = unicodedata.normalize("NFKD", title)
+    ascii_title = normalized_title.encode("ascii", "ignore").decode("ascii")
+    words = re.findall(r"[A-Za-z0-9]+", ascii_title)
+    initials = "".join(word[0] for word in words)[:16].upper()
+    if not initials:
+        initials = "VIDEO"
+    return f"{initials}_{uuid.uuid4().hex[:8]}"
+
 def allowed_file(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
 
-def extract_audio(input_path, audio_path):
+def parse_form_flag(form, name, default):
+    value = form.get(name)
+    if value is None:
+        return default
+    normalized = value.strip().lower()
+    if normalized in {"true", "1", "yes", "on"}:
+        return True
+    if normalized in {"false", "0", "no", "off"}:
+        return False
+    raise ValueError(f"Campo '{name}' deve ser true ou false.")
+
+def extract_audio(input_path, audio_path, apply_filters=True):
     """Converte qualquer arquivo de mídia (vídeo ou áudio) para o formato WAV otimizado para Whisper."""
+    started_at = time.time()
     try:
+        audio_stream = ffmpeg.input(input_path)
+        if apply_filters:
+            audio_stream = audio_stream.filter("afftdn", nr=12).filter("loudnorm")
         (
-            ffmpeg.input(input_path)
-            .filter("afftdn", nr=12) # Reduz ruído de fundo
-            .filter("loudnorm") # Normaliza o volume do áudio
-            .output(audio_path, format="wav", acodec="pcm_s16le", ac=1, ar="16k") 
+            audio_stream
+            .output(audio_path, format="wav", acodec="pcm_s16le", ac=1, ar="16k")
             .run(overwrite_output=True, capture_stdout=True, capture_stderr=True)
         )
-        logging.info(f"Áudio extraído/convertido com sucesso: {audio_path}")
+        logging.info(
+            "Áudio extraído/convertido: %s (%.1fs; filtros de áudio: %s)",
+            audio_path,
+            time.time() - started_at,
+            "ativados" if apply_filters else "desativados para acelerar",
+        )
     except ffmpeg.Error as e:
         error_details = e.stderr.decode() if e.stderr else "Detalhes não disponíveis."
         logging.error(f"Erro ao extrair áudio: {error_details}")
         raise ValueError(f"Erro ao processar o áudio com FFmpeg. Detalhes: {error_details}")
+
+def extract_audio_and_mp3(input_path, audio_wav_path, audio_mp3_path, include_wav=True, include_mp3=True):
+    """Gera somente os formatos de áudio solicitados, em uma leitura do vídeo."""
+    if not include_wav and not include_mp3:
+        raise ValueError("É necessário selecionar WAV ou MP3 para extrair áudio.")
+
+    started_at = time.time()
+    try:
+        audio_stream = ffmpeg.input(input_path).audio
+        outputs = []
+        if include_wav:
+            outputs.append(ffmpeg.output(
+                audio_stream,
+                audio_wav_path,
+                format="wav",
+                acodec="pcm_s16le",
+                ac=1,
+                ar="16k",
+            ))
+        if include_mp3:
+            outputs.append(ffmpeg.output(
+                audio_stream,
+                audio_mp3_path,
+                format="mp3",
+                acodec="libmp3lame",
+                audio_bitrate="192k",
+            ))
+        output_stream = ffmpeg.merge_outputs(*outputs) if len(outputs) > 1 else outputs[0]
+        output_stream.run(
+            overwrite_output=True,
+            capture_stdout=True,
+            capture_stderr=True,
+        )
+        logging.info(
+            "Extração de áudio concluída em %.1fs (WAV: %s; MP3: %s)",
+            time.time() - started_at,
+            "sim" if include_wav else "não",
+            "sim" if include_mp3 else "não",
+        )
+    except ffmpeg.Error as e:
+        error_details = e.stderr.decode("utf-8", errors="replace") if e.stderr else "Detalhes não disponíveis."
+        logging.error(f"Erro ao extrair WAV e MP3: {error_details}")
+        raise ValueError(f"Erro ao extrair WAV/MP3 com FFmpeg: {error_details}")
+
+def transcribe_audio_in_chunks(audio_path, transcription_model, language="pt", chunk_seconds=300):
+    """Transcreve blocos para evitar carregar áudios longos inteiros na memória."""
+    started_at = time.time()
+    with tempfile.TemporaryDirectory(prefix="whisper_chunks_") as temp_dir:
+        chunk_pattern = os.path.join(temp_dir, "chunk_%04d.wav")
+        try:
+            (
+                ffmpeg.input(audio_path)
+                .output(
+                    chunk_pattern,
+                    format="segment",
+                    segment_time=chunk_seconds,
+                    reset_timestamps=1,
+                    acodec="copy",
+                )
+                .run(overwrite_output=True, capture_stdout=True, capture_stderr=True)
+            )
+        except ffmpeg.Error as e:
+            error_details = e.stderr.decode("utf-8", errors="replace") if e.stderr else "Detalhes não disponíveis."
+            logging.error("Erro ao dividir o áudio para transcrição: %s", error_details)
+            raise ValueError(f"Falha ao dividir o áudio para transcrição: {error_details}")
+
+        chunks = sorted(
+            os.path.join(temp_dir, filename)
+            for filename in os.listdir(temp_dir)
+            if filename.lower().endswith(".wav")
+        )
+        if not chunks:
+            raise ValueError("FFmpeg não gerou blocos de áudio para transcrição.")
+
+        transcript_parts = []
+        for index, chunk_path in enumerate(chunks, start=1):
+            chunk_started_at = time.time()
+            logging.info("Transcrevendo bloco %d/%d com Whisper.", index, len(chunks))
+            result = transcription_model.transcribe(
+                chunk_path,
+                language=language,
+                fp16=False,
+            )
+            transcript_parts.append(result["text"].strip())
+            logging.info(
+                "Bloco %d/%d concluído em %.1fs (%.1fs totais).",
+                index,
+                len(chunks),
+                time.time() - chunk_started_at,
+                time.time() - started_at,
+            )
+
+    return " ".join(part for part in transcript_parts if part)
+
+def compress_video(input_path, output_path):
+    """Compacta o MP4 antes de extrair áudio ou iniciar a transcrição."""
+    if not os.path.exists(input_path):
+        raise FileNotFoundError(f"Arquivo de vídeo não encontrado: {input_path}")
+
+    try:
+        probe = ffmpeg.probe(input_path)
+        duration = float(probe.get("format", {}).get("duration", 0))
+        if duration <= 0:
+            duration = None
+    except ffmpeg.Error:
+        duration = None
+
+    input_size = os.path.getsize(input_path)
+    started_at = time.time()
+    logging.info(
+        "Iniciando compactação do vídeo: %s (%.2f MB)",
+        input_path,
+        input_size / (1024 * 1024),
+    )
+
+    stderr_chunks = []
+
+    try:
+        process = (
+            ffmpeg.input(input_path)
+            .output(
+                output_path,
+                format="mp4",
+                vcodec="libx264",
+                acodec="aac",
+                crf=30,
+                preset="veryfast",
+                vf=r"scale=min(1280\,iw):-2",
+                audio_bitrate="96k",
+                movflags="faststart",
+            )
+            .global_args("-progress", "pipe:1", "-nostats", "-loglevel", "error")
+            .run_async(
+                pipe_stdout=True,
+                pipe_stderr=True,
+                overwrite_output=True,
+            )
+        )
+
+        def capture_stderr():
+            for chunk in iter(lambda: process.stderr.read(4096), b""):
+                stderr_chunks.append(chunk)
+
+        stderr_thread = threading.Thread(target=capture_stderr, daemon=True)
+        stderr_thread.start()
+
+        progress_values = {}
+        last_logged_percent = 0
+        last_unknown_duration_log = started_at
+        for raw_line in iter(process.stdout.readline, b""):
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            progress_values[key] = value
+
+            if key != "progress":
+                continue
+
+            out_time = progress_values.get("out_time", "00:00:00.000000")
+            try:
+                hours, minutes, seconds = out_time.split(":")
+                encoded_seconds = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+            except (TypeError, ValueError):
+                encoded_seconds = 0
+
+            elapsed = time.time() - started_at
+            if duration:
+                percent = 100 if value == "end" else min(100, int(encoded_seconds * 100 / duration))
+                if percent >= last_logged_percent + 5 or value == "end":
+                    eta = (
+                        int(elapsed * (100 - percent) / percent)
+                        if percent > 0 and percent < 100
+                        else 0
+                    )
+                    logging.info(
+                        "Compactação: %d%% (%s / %.1fs), tempo restante estimado: %ds",
+                        percent,
+                        out_time,
+                        duration,
+                        eta,
+                    )
+                    last_logged_percent = percent
+            elif value == "end":
+                logging.info("Compactação finalizada após %.0fs; duração total indisponível para calcular percentual.", elapsed)
+                last_unknown_duration_log = elapsed
+            elif elapsed - last_unknown_duration_log >= 30:
+                logging.info(
+                    "Compactação em andamento: %s processados (%.0fs decorridos; duração total indisponível para calcular percentual).",
+                    out_time,
+                    elapsed,
+                )
+                last_unknown_duration_log = elapsed
+
+            progress_values.clear()
+
+        return_code = process.wait()
+        stderr_thread.join()
+        if return_code != 0:
+            error_details = b"".join(stderr_chunks).decode("utf-8", errors="replace")
+            logging.error("Erro ao compactar vídeo com FFmpeg: %s", error_details)
+            raise ValueError(f"Falha ao compactar o vídeo: {error_details or 'FFmpeg encerrou com erro.'}")
+
+        if not os.path.exists(output_path) or os.path.getsize(output_path) == 0:
+            raise ValueError("FFmpeg não criou um arquivo MP4 compactado.")
+
+        output_size = os.path.getsize(output_path)
+        reduction = (1 - output_size / input_size) * 100 if input_size else 0
+        logging.info(
+            "Compactação concluída: %s (%.2f MB; redução de %.1f%%) em %.1fs",
+            output_path,
+            output_size / (1024 * 1024),
+            reduction,
+            time.time() - started_at,
+        )
+    except ffmpeg.Error as e:
+        error_details = e.stderr.decode("utf-8", errors="replace") if e.stderr else "Detalhes não disponíveis."
+        logging.error(f"Erro ao iniciar compactação com FFmpeg: {error_details}")
+        raise ValueError(f"Falha ao compactar o vídeo: {error_details}")
 
 def _save_and_transcribe(audio_path, output_text_path):
     """Função interna para realizar a transcrição e salvar o texto."""
@@ -351,31 +615,61 @@ def process_youtube_live(youtube_url, duration_seconds, cookies_path=None):
         "transcription_time_seconds": processing_time,
     }
 
-def process_youtube_video(youtube_url, cookies_path=None, is_public=True):
-    if not model:
-        return {"error": "Modelo Whisper não carregado."}
+def get_social_output_request(data):
+    output_flags = ("mp4", "mp3", "transcription")
+    if any(flag in data for flag in output_flags):
+        return {flag: data.get(flag, False) for flag in output_flags}
+    return data.get("outputs")
 
-    # === 1. Extrair título ===
+def process_social_video(video_url, platform, cookies_path=None, outputs=None):
+    supported_outputs = {"mp4", "mp3", "transcription"}
+    if outputs is None:
+        outputs = supported_outputs
+    elif isinstance(outputs, dict):
+        if set(outputs) != supported_outputs or any(type(value) is not bool for value in outputs.values()):
+            return {
+                "error": "As flags mp4, mp3 e transcription devem ser booleanos true/false.",
+                "status_code": 400,
+            }
+        outputs = {name for name, enabled in outputs.items() if enabled}
+        if not outputs:
+            return {"error": "Selecione ao menos uma saída com valor true.", "status_code": 400}
+    elif not isinstance(outputs, list) or not outputs:
+        return {"error": "'outputs' deve ser uma lista não vazia com mp4, mp3 e/ou transcription.", "status_code": 400}
+    elif any(not isinstance(output, str) for output in outputs) or not set(outputs).issubset(supported_outputs):
+        return {"error": "Saídas inválidas. Use somente mp4, mp3 e/ou transcription.", "status_code": 400}
+    else:
+        outputs = set(outputs)
+
+    transcription_model = None
+    if "transcription" in outputs:
+        try:
+            transcription_model = get_social_model()
+        except Exception as e:
+            logging.error(f"Não foi possível carregar o modelo Whisper 'base': {e}")
+            return {"error": "Não foi possível carregar o modelo Whisper para transcrição."}
+
     try:
         ydl_info_opts = {"quiet": True, "no_warnings": True, "extract_flat": False}
         if cookies_path:
             ydl_info_opts["cookiefile"] = cookies_path
         with yt_dlp.YoutubeDL(ydl_info_opts) as ydl:
-            info = ydl.extract_info(youtube_url, download=False)
-            title = info.get("title", "youtube_video")
+            info = ydl.extract_info(video_url, download=False)
+            title = info.get("title") or f"{platform}_video"
     except Exception as e:
-        logging.error(f"Erro ao extrair informações do vídeo: {e}")
+        logging.error(f"Erro ao extrair informações do vídeo {platform}: {e}")
         return {"error": "Não foi possível obter informações do vídeo. Verifique a URL ou se há restrições de acesso."}
 
-    sanitized_title = sanitize_filename(title)
-    video_path_template = os.path.join(app.config["UPLOAD_FOLDER"], sanitized_title)
-    audio_wav_path = os.path.join(app.config["AUDIO_FOLDER"], f"{sanitized_title}.wav")
-    audio_mp3_path = os.path.join(app.config["AUDIO_FOLDER"], f"{sanitized_title}.mp3")
-    output_text_path = os.path.join(app.config["OUTPUT_FOLDER"], f"{sanitized_title}.txt")
+    base_name = make_short_filename(title)
+    video_path_template = os.path.join(app.config["UPLOAD_FOLDER"], base_name)
+    downloaded_file = None
+    compressed_file = os.path.join(app.config["UPLOAD_FOLDER"], f"{base_name}_compactado.mp4")
+    audio_wav_path = os.path.join(app.config["AUDIO_FOLDER"], f"{base_name}.wav")
+    audio_mp3_path = os.path.join(app.config["AUDIO_FOLDER"], f"{base_name}.mp3")
+    output_text_path = os.path.join(app.config["OUTPUT_FOLDER"], f"{base_name}.txt")
 
-    # === 2. Baixar vídeo ===
     ydl_opts = {
-        "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]",
+        "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
         "outtmpl": video_path_template,
         "quiet": True,
         "no_warnings": True,
@@ -394,7 +688,7 @@ def process_youtube_video(youtube_url, cookies_path=None, is_public=True):
     downloaded_file = None
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(youtube_url, download=True)
+            info = ydl.extract_info(video_url, download=True)
             downloaded_file = ydl.prepare_filename(info)
     except yt_dlp.utils.DownloadError as de:
         logging.error(f"[yt-dlp] Erro ao baixar: {de}")
@@ -405,55 +699,71 @@ def process_youtube_video(youtube_url, cookies_path=None, is_public=True):
 
     if not downloaded_file or not os.path.exists(downloaded_file):
         for file in os.listdir(app.config["UPLOAD_FOLDER"]):
-            if file.startswith(sanitized_title):
+            if file.startswith(base_name):
                 downloaded_file = os.path.join(app.config["UPLOAD_FOLDER"], file)
                 break
         if not downloaded_file or not os.path.exists(downloaded_file):
             return {"error": "Arquivo baixado não encontrado."}
 
-    # === 3. Extrair áudio (WAV) ===
     try:
-        extract_audio(downloaded_file, audio_wav_path)
+        if os.path.splitext(downloaded_file)[1].lower() == ".mp4" and os.path.abspath(downloaded_file) == os.path.abspath(compressed_file):
+            raise ValueError("Destino de compactação inválido.")
+        compress_video(downloaded_file, compressed_file)
     except Exception as e:
-        logging.error(f"Erro ao extrair áudio: {e}")
-        return {"error": "Falha ao extrair áudio do vídeo."}
+        logging.error(f"Erro ao compactar vídeo: {e}")
+        return {"error": "Falha ao compactar o vídeo antes da extração."}
 
-    # === 4. Converter para MP3 ===
-    try:
-        convert_to_mp3_tovideo(audio_wav_path, audio_mp3_path)
-    except Exception as e:
-        logging.error(f"Erro ao converter para MP3: {e}")
-        return {"error": "Falha ao converter áudio para MP3."}
+    needs_wav = "transcription" in outputs
+    needs_mp3 = "mp3" in outputs
+    if needs_wav or needs_mp3:
+        try:
+            extract_audio_and_mp3(
+                compressed_file,
+                audio_wav_path,
+                audio_mp3_path,
+                include_wav=needs_wav,
+                include_mp3=needs_mp3,
+            )
+        except Exception as e:
+            logging.error(f"Erro ao extrair áudio: {e}")
+            return {"error": "Falha ao extrair áudio do vídeo."}
 
-    # === 5. Transcrever ===
-    try:
-        result = model.transcribe(audio_wav_path, language="pt")
-    except Exception as e:
-        logging.error(f"Erro na transcrição: {e}")
-        return {"error": "Erro ao transcrever o áudio."}
+    if needs_wav:
+        transcription_started_at = time.time()
+        logging.info("Iniciando transcrição com o modelo Whisper 'base'.")
+        try:
+            transcription = transcribe_audio_in_chunks(
+                audio_wav_path,
+                transcription_model,
+                language="pt",
+            )
+            logging.info("Transcrição concluída em %.1fs.", time.time() - transcription_started_at)
+        except Exception as e:
+            logging.error(f"Erro na transcrição: {e}")
+            return {"error": "Erro ao transcrever o áudio."}
 
-    # === 6. Salvar transcrição ===
-    try:
-        with open(output_text_path, "w", encoding="utf-8") as f:
-            f.write(result["text"])
-    except Exception as e:
-        logging.error(f"Erro ao salvar transcrição: {e}")
-        return {"error": "Falha ao salvar a transcrição."}
+        try:
+            with open(output_text_path, "w", encoding="utf-8") as f:
+                f.write(transcription)
+        except Exception as e:
+            logging.error(f"Erro ao salvar transcrição: {e}")
+            return {"error": "Falha ao salvar a transcrição."}
 
-    # === 7. Criar ZIP em memória ===
     try:
         zip_buffer = BytesIO()
         with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.write(downloaded_file, arcname=os.path.basename(downloaded_file))
-            zf.write(audio_mp3_path, arcname=f"{sanitized_title}.mp3")
-            zf.write(output_text_path, arcname=f"{sanitized_title}.txt")
+            if "mp4" in outputs:
+                zf.write(compressed_file, arcname=f"{base_name}.mp4")
+            if needs_mp3:
+                zf.write(audio_mp3_path, arcname=f"{base_name}.mp3")
+            if needs_wav:
+                zf.write(output_text_path, arcname=f"{base_name}.txt")
         zip_buffer.seek(0)
     except Exception as e:
         logging.error(f"Erro ao criar ZIP: {e}")
         return {"error": "Falha ao gerar o pacote ZIP."}
 
-    # === 8. Limpeza dos arquivos temporários ===
-    temp_files = [downloaded_file, audio_wav_path, audio_mp3_path, output_text_path]
+    temp_files = [downloaded_file, compressed_file, audio_wav_path, audio_mp3_path, output_text_path]
     for path in temp_files:
         try:
             if os.path.exists(path):
@@ -461,11 +771,13 @@ def process_youtube_video(youtube_url, cookies_path=None, is_public=True):
         except Exception as e:
             logging.warning(f"Não foi possível remover {path}: {e}")
 
-    # ✅ Retorna APENAS o que a rota precisa para o download
     return {
         "zip_buffer": zip_buffer,
-        "filename": f"{sanitized_title}_pacote.zip"
+        "filename": f"{base_name}_pacote.zip"
     }
+
+def process_youtube_video(youtube_url, cookies_path=None, is_public=True, outputs=None):
+    return process_social_video(youtube_url, "youtube", cookies_path=cookies_path, outputs=outputs)
     
 # ==============================================================================
 # ENDPOINTS DE VÍDEO E ÁUDIO (TRANSCRIÇÃO)
@@ -480,62 +792,88 @@ def upload_video():
         return jsonify({"error": "Nome de arquivo inválido."}), 400
     if not allowed_file(file.filename):
         return jsonify({"error": "Formato de arquivo não suportado. Use MP4, MKV, AVI ou MOV."}), 415
-    if not model:
+    try:
+        include_video = parse_form_flag(request.form, "mp4", True)
+        include_mp3 = parse_form_flag(request.form, "mp3", True)
+        include_transcription = parse_form_flag(request.form, "transcription", True)
+        compress_uploaded_video = parse_form_flag(request.form, "compress_video", False)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+    if not any((include_video, include_mp3, include_transcription)):
+        return jsonify({"error": "Selecione ao menos uma saída: mp4, mp3 ou transcription."}), 400
+    if include_transcription and not model:
         return jsonify({"error": "Erro interno: Modelo de transcrição não carregado."}), 500
 
-    filename = secure_filename(file.filename)
-    video_path = os.path.join(app.config["UPLOAD_FOLDER"], filename)
-    file.save(video_path)
-    logging.info(f"Arquivo recebido: {filename}")
+    original_filename = secure_filename(file.filename)
+    if not original_filename:
+        return jsonify({"error": "Nome de arquivo inválido."}), 400
+    original_extension = os.path.splitext(original_filename)[1].lower()
+    base_name = make_short_filename(os.path.splitext(original_filename)[0])
+    source_path = os.path.join(app.config["UPLOAD_FOLDER"], f"{base_name}_original{original_extension}")
+    compressed_path = os.path.join(app.config["UPLOAD_FOLDER"], f"{base_name}_compactado.mp4")
+    wav_path = os.path.join(app.config["AUDIO_FOLDER"], f"{base_name}.wav")
+    mp3_path = os.path.join(app.config["AUDIO_FOLDER"], f"{base_name}.mp3")
+    text_path = os.path.join(app.config["OUTPUT_FOLDER"], f"{base_name}.txt")
+    temp_files = [source_path, compressed_path, wav_path, mp3_path, text_path]
 
     try:
-        base_name = os.path.splitext(filename)[0]
-        wav_path = os.path.join(app.config["AUDIO_FOLDER"], f"{base_name}.wav")
-        mp3_path = os.path.join(app.config["AUDIO_FOLDER"], f"{base_name}.mp3") # Caminho do MP3
-        text_path = os.path.join(app.config["OUTPUT_FOLDER"], f"{base_name}.txt")
+        file.save(source_path)
+        logging.info("Arquivo recebido para processamento: %s", original_filename)
 
-        # 1. Extrai o áudio para WAV
-        extract_audio(video_path, wav_path)
+        processing_video_path = source_path
+        if compress_uploaded_video:
+            compress_video(source_path, compressed_path)
+            processing_video_path = compressed_path
 
-        # 2. Converte o WAV para MP3
-        convert_to_mp3_tovideo(wav_path, mp3_path)  # Usa sua função existente
+        if include_mp3 or include_transcription:
+            extract_audio_and_mp3(
+                processing_video_path,
+                wav_path,
+                mp3_path,
+                include_wav=include_transcription,
+                include_mp3=include_mp3,
+            )
 
-        # 3. Transcreve o áudio (pode usar o WAV ou MP3, mas o WAV é mais preciso para Whisper)
-        transcription, processing_time = _save_and_transcribe(wav_path, text_path)
+        if include_transcription:
+            transcription_started_at = time.time()
+            transcription = transcribe_audio_in_chunks(wav_path, model, language="pt")
+            logging.info(
+                "Transcrição do upload concluída em %.1fs.",
+                time.time() - transcription_started_at,
+            )
+            with open(text_path, "w", encoding="utf-8") as text_file:
+                text_file.write(transcription)
 
-        # 4. Cria ZIP na memória com: vídeo original, áudio MP3, texto TXT
         zip_buffer = BytesIO()
-        with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.write(video_path, arcname=filename)           # Vídeo original
-            zf.write(mp3_path, arcname=f"{base_name}.mp3")   # Áudio em MP3
-            zf.write(text_path, arcname=f"{base_name}.txt")  # Texto transcrito
+        with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            if include_video:
+                if compress_uploaded_video:
+                    archive.write(compressed_path, arcname=f"{base_name}.mp4")
+                else:
+                    archive.write(source_path, arcname=f"{base_name}{original_extension}")
+            if include_mp3:
+                archive.write(mp3_path, arcname=f"{base_name}.mp3")
+            if include_transcription:
+                archive.write(text_path, arcname=f"{base_name}.txt")
         zip_buffer.seek(0)
-
-        # 5. Limpa todos os arquivos temporários (vídeo, WAV, MP3, TXT)
-        for p in [video_path, wav_path, mp3_path, text_path]:
-            if os.path.exists(p):
-                os.remove(p)
-
-        logging.info(f"Pacote ZIP pronto para {filename}. Arquivos temporários removidos.")
-        return send_file(
-            zip_buffer,
-            mimetype="application/zip",
-            as_attachment=True,
-            download_name=f"{base_name}_pacote.zip"
-        )
-
     except Exception as e:
-        logging.error(f"Erro ao processar o vídeo: {str(e)}")
-        # Tenta limpar em caso de erro
-        for p in [
-            video_path,
-            os.path.join(app.config["AUDIO_FOLDER"], f"{os.path.splitext(filename)[0]}.wav"),
-            os.path.join(app.config["AUDIO_FOLDER"], f"{os.path.splitext(filename)[0]}.mp3"),
-            os.path.join(app.config["OUTPUT_FOLDER"], f"{os.path.splitext(filename)[0]}.txt")
-        ]:
-            if os.path.exists(p):
-                os.remove(p)
+        logging.error("Erro ao processar o vídeo enviado: %s", e, exc_info=True)
         return jsonify({"error": f"Erro interno ao processar o vídeo: {str(e)}"}), 500
+    finally:
+        for path in temp_files:
+            try:
+                if os.path.exists(path):
+                    os.remove(path)
+            except OSError as e:
+                logging.warning("Não foi possível remover o arquivo temporário %s: %s", path, e)
+
+    return send_file(
+        zip_buffer,
+        mimetype="application/zip",
+        as_attachment=True,
+        download_name=f"{base_name}_pacote.zip",
+    )
     
 # ==============================================================================
 # Endpoint 2: YouTube VOD (Público) - BAIXA VÍDEO E GERA ÁUDIO PARA TRANSCRIÇÃO
@@ -547,71 +885,22 @@ def download_and_transcribe():
         return jsonify({"error": "URL do YouTube não fornecida."}), 400
 
     youtube_url = data["url"]
-    video_output_template = os.path.join(app.config["UPLOAD_FOLDER"], "%(title)s.%(ext)s")
-
     try:
-        # Baixa o vídeo
-        ydl_opts = {
-            "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]",
-            "outtmpl": video_output_template,
-            "quiet": True,
-            "no_warnings": True,
-            "merge_output_format": "mp4",
-            "external_downloader": "aria2c",
-            "external_downloader_args": ["-x16", "-k1M"],
-        }
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(youtube_url, download=True)
-            video_path = ydl.prepare_filename(info)
-            filename = os.path.basename(video_path)
-            logging.info(f"Vídeo baixado: {filename}")
-
-        base_name = os.path.splitext(filename)[0]
-        wav_path = os.path.join(app.config["AUDIO_FOLDER"], f"{base_name}.wav")
-        mp3_path = os.path.join(app.config["AUDIO_FOLDER"], f"{base_name}.mp3")
-        text_path = os.path.join(app.config["OUTPUT_FOLDER"], f"{base_name}.txt")
-
-        # Extrai áudio WAV
-        extract_audio(video_path, wav_path)
-
-        # Converte para MP3
-        convert_to_mp3(wav_path, mp3_path)
-
-        # Transcreve
-        transcription, processing_time = _save_and_transcribe(wav_path, text_path)
-
-        # Cria ZIP com vídeo, MP3 e TXT
-        zip_buffer = BytesIO()
-        with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.write(video_path, arcname=filename)
-            zf.write(mp3_path, arcname=f"{base_name}.mp3")
-            zf.write(text_path, arcname=f"{base_name}.txt")
-        zip_buffer.seek(0)
-
-        # Limpa tudo
-        for p in [video_path, wav_path, mp3_path, text_path]:
-            if os.path.exists(p):
-                os.remove(p)
-
-        logging.info(f"Pacote ZIP gerado para {filename}. Arquivos temporários removidos.")
+        result = process_youtube_video(
+            youtube_url,
+            is_public=True,
+            outputs=get_social_output_request(data),
+        )
+        if "error" in result:
+            return jsonify(result), result.get("status_code", 500)
         return send_file(
-            zip_buffer,
+            result["zip_buffer"],
             mimetype="application/zip",
             as_attachment=True,
-            download_name=f"{base_name}_pacote.zip"
+            download_name=result["filename"]
         )
-
     except Exception as e:
         logging.error(f"Erro ao processar o vídeo do YouTube: {str(e)}")
-        # Tenta limpar em caso de erro
-        for p in [
-            video_path if 'video_path' in locals() else None,
-            os.path.join(app.config["AUDIO_FOLDER"], f"{os.path.splitext(filename)[0]}.wav") if 'filename' in locals() else None,
-            os.path.join(app.config["AUDIO_FOLDER"], f"{os.path.splitext(filename)[0]}.mp3") if 'filename' in locals() else None,
-            os.path.join(app.config["OUTPUT_FOLDER"], f"{os.path.splitext(filename)[0]}.txt") if 'filename' in locals() else None
-        ]:
-            if p and os.path.exists(p):
-                os.remove(p)
         return jsonify({"error": f"Erro interno ao processar o vídeo: {str(e)}"}), 500
 
 # ==============================================================================
@@ -626,11 +915,15 @@ def download_and_transcribe_short():
     youtube_url = data["url"]
 
     try:
-        result = process_youtube_video(youtube_url, is_public=True)
+        result = process_youtube_video(
+            youtube_url,
+            is_public=True,
+            outputs=get_social_output_request(data),
+        )
 
         # Se houver erro, retorna JSON
         if "error" in result:
-            return jsonify(result), 500
+            return jsonify(result), result.get("status_code", 500)
 
         # Caso contrário, envia o ZIP
         return send_file(
@@ -659,8 +952,20 @@ def download_and_transcribe_private():
         return jsonify({"error": f"Arquivo de cookies não encontrado ou não fornecido: {cookies_path}"}), 400
 
     try:
-        response_data = process_youtube_video(youtube_url, cookies_path=cookies_path, is_public=False)
-        return jsonify(response_data), 200
+        response_data = process_youtube_video(
+            youtube_url,
+            cookies_path=cookies_path,
+            is_public=False,
+            outputs=get_social_output_request(data),
+        )
+        if "error" in response_data:
+            return jsonify(response_data), response_data.get("status_code", 500)
+        return send_file(
+            response_data["zip_buffer"],
+            mimetype="application/zip",
+            as_attachment=True,
+            download_name=response_data["filename"]
+        )
         
     except yt_dlp.utils.DownloadError as de:
         logging.error(f"[yt-dlp] Erro ao baixar o vídeo privado: {de}")
@@ -668,6 +973,62 @@ def download_and_transcribe_private():
     except Exception as e:
         logging.error(f"[Erro inesperado] {e}", exc_info=True)
         return jsonify({"error": f"Erro interno ao processar o vídeo: {str(e)}"}), 500
+
+# ==============================================================================
+# Endpoints 11/12: Facebook público e privado
+# ==============================================================================
+@app.route("/facebook", methods=["POST"])
+def download_and_transcribe_facebook():
+    data = request.get_json()
+    if not data or "url" not in data:
+        return jsonify({"error": "URL do Facebook não fornecida."}), 400
+
+    try:
+        result = process_social_video(
+            data["url"],
+            "facebook",
+            outputs=get_social_output_request(data),
+        )
+        if "error" in result:
+            return jsonify(result), result.get("status_code", 500)
+        return send_file(
+            result["zip_buffer"],
+            mimetype="application/zip",
+            as_attachment=True,
+            download_name=result["filename"]
+        )
+    except Exception as e:
+        logging.error(f"[Erro inesperado na rota /facebook] {e}", exc_info=True)
+        return jsonify({"error": f"Erro interno ao processar o vídeo do Facebook: {str(e)}"}), 500
+
+@app.route("/facebook_private", methods=["POST"])
+def download_and_transcribe_facebook_private():
+    data = request.get_json()
+    if not data or "url" not in data:
+        return jsonify({"error": "URL do Facebook não fornecida."}), 400
+
+    cookies_path = data.get("cookies")
+    if not cookies_path or not os.path.exists(cookies_path):
+        return jsonify({"error": f"Arquivo de cookies não encontrado ou não fornecido: {cookies_path}"}), 400
+
+    try:
+        result = process_social_video(
+            data["url"],
+            "facebook",
+            cookies_path=cookies_path,
+            outputs=get_social_output_request(data),
+        )
+        if "error" in result:
+            return jsonify(result), result.get("status_code", 500)
+        return send_file(
+            result["zip_buffer"],
+            mimetype="application/zip",
+            as_attachment=True,
+            download_name=result["filename"]
+        )
+    except Exception as e:
+        logging.error(f"[Erro inesperado na rota /facebook_private] {e}", exc_info=True)
+        return jsonify({"error": f"Erro interno ao processar o vídeo privado do Facebook: {str(e)}"}), 500
 
 # Endpoint 5: YouTube Live Stream
 @app.route("/youtube_live", methods=["POST"])

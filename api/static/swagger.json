@@ -2,7 +2,7 @@
   "swagger": "2.0",
   "info": {
     "title": "API Utilidades",
-    "description": "API para transcrever vídeos enviados pelo usuário, de URLs do YouTube (VODs e Live Streams) e para extrair texto de imagens, PDFs e documentos DOC/DOCX.",
+    "description": "API para transcrever vídeos enviados pelo usuário, URLs do YouTube e Facebook. Os vídeos baixados são compactados em MP4 antes da extração de áudio e da transcrição.",
     "version": "1.2.0"
   },
   "basePath": "/",
@@ -22,8 +22,8 @@
         "tags": [
           "Upload Vídeo"
         ],
-        "summary": "Transcreve um vídeo enviado pelo usuário e retorna pacote ZIP",
-        "description": "Recebe um arquivo de vídeo (MP4, MKV, AVI, MOV), extrai o áudio, transcreve com Whisper e retorna um pacote ZIP contendo:\n- O vídeo original;\n- O áudio extraído (formato WAV);\n- O texto transcrito (formato TXT).",
+        "summary": "Processa um vídeo enviado e retorna apenas as saídas selecionadas em um ZIP",
+        "description": "Envie o vídeo e escolha as saídas com mp4, mp3 e transcription (true/false). O campo compress_video (true/false) compacta o vídeo antes das extrações e, se mp4=true, inclui o MP4 compactado. Por padrão, as três saídas ficam ativadas e a compactação fica desativada.",
         "consumes": [
           "multipart/form-data"
         ],
@@ -34,6 +34,38 @@
             "type": "file",
             "required": true,
             "description": "Arquivo de vídeo para transcrição."
+          },
+          {
+            "in": "formData",
+            "name": "mp4",
+            "type": "boolean",
+            "required": false,
+            "default": true,
+            "description": "Incluir o vídeo no ZIP."
+          },
+          {
+            "in": "formData",
+            "name": "mp3",
+            "type": "boolean",
+            "required": false,
+            "default": true,
+            "description": "Incluir o áudio MP3 no ZIP."
+          },
+          {
+            "in": "formData",
+            "name": "transcription",
+            "type": "boolean",
+            "required": false,
+            "default": true,
+            "description": "Gerar e incluir a transcrição TXT."
+          },
+          {
+            "in": "formData",
+            "name": "compress_video",
+            "type": "boolean",
+            "required": false,
+            "default": false,
+            "description": "Compactar o vídeo antes da extração. Se mp4=true, inclui o resultado compactado."
           }
         ],
         "responses": {
@@ -67,7 +99,7 @@
           "YouTube - VOD Público"
         ],
         "summary": "Baixa e transcreve um vídeo público (VOD) do YouTube e retorna pacote ZIP",
-        "description": "Recebe uma URL de um vídeo do YouTube (ex: /watch?v=), baixa o vídeo, extrai o áudio, converte para MP3, transcreve com Whisper e retorna um pacote ZIP contendo:\n- O vídeo original;\n- O áudio extraído (formato MP3);\n- O texto transcrito (formato TXT).",
+        "description": "Envie a URL no campo url e escolha os arquivos com mp4, mp3 e transcription (true/false). Se omitir as flags, retorna os três.",
         "consumes": [
           "application/json"
         ],
@@ -84,7 +116,10 @@
                   "type": "string",
                   "example": "https://www.youtube.com/watch?v=abcd1234",
                   "description": "URL completa do vídeo do YouTube (ex: watch?v=)."
-                }
+                },
+                "mp4": {"type": "boolean", "default": true, "description": "Incluir vídeo MP4 no ZIP."},
+                "mp3": {"type": "boolean", "default": true, "description": "Incluir áudio MP3 no ZIP."},
+                "transcription": {"type": "boolean", "default": true, "description": "Incluir transcrição TXT no ZIP."}
               },
               "required": [
                 "url"
@@ -120,7 +155,7 @@
           "YouTube - VOD Shorts"
         ],
         "summary": "Baixa e transcreve um Short do YouTube",
-        "description": "Recebe a URL de um Short do YouTube, baixa o vídeo, extrai o áudio (MP3), transcreve com Whisper e retorna um pacote ZIP contendo:\n- Vídeo original (.mp4);\n- Áudio extraído (.mp3);\n- Transcrição (.txt).",
+        "description": "Envie a URL no campo url e escolha os arquivos com mp4, mp3 e transcription (true/false). Se omitir as flags, retorna os três.",
         "consumes": [
           "application/json"
         ],
@@ -139,7 +174,10 @@
                   "type": "string",
                   "example": "https://www.youtube.com/shorts/KlNBpj4DOrc",
                   "description": "URL completa do Short do YouTube."
-                }
+                },
+                "mp4": {"type": "boolean", "default": true, "description": "Incluir vídeo MP4 no ZIP."},
+                "mp3": {"type": "boolean", "default": true, "description": "Incluir áudio MP3 no ZIP."},
+                "transcription": {"type": "boolean", "default": true, "description": "Incluir transcrição TXT no ZIP."}
               },
               "required": [
                 "url"
@@ -175,7 +213,7 @@
           "YouTube - VOD Privado"
         ],
         "summary": "Baixa e transcreve um vídeo VOD privado do YouTube",
-        "description": "Usa cookies de autenticação para acessar vídeos privados (Ex: para membros), baixa o vídeo e realiza a transcrição do áudio.",
+        "description": "Envie a URL no campo url e escolha os arquivos com mp4, mp3 e transcription (true/false). Se omitir as flags, retorna os três. O campo cookies recebe o caminho do arquivo de cookies.",
         "consumes": [
           "application/json"
         ],
@@ -197,7 +235,10 @@
                   "type": "string",
                   "example": "./cookies.txt",
                   "description": "(Opcional) Caminho para o arquivo de cookies no formato Netscape. Necessário para vídeos privados."
-                }
+                },
+                "mp4": {"type": "boolean", "default": true, "description": "Incluir vídeo MP4 no ZIP."},
+                "mp3": {"type": "boolean", "default": true, "description": "Incluir áudio MP3 no ZIP."},
+                "transcription": {"type": "boolean", "default": true, "description": "Incluir transcrição TXT no ZIP."}
               },
               "required": [
                 "url"
@@ -229,6 +270,71 @@
           "500": {
             "description": "Erro ao baixar ou processar o vídeo."
           }
+        }
+      }
+    },
+    "/facebook": {
+      "post": {
+        "tags": ["Facebook - Vídeo Público"],
+        "summary": "Baixa, compacta e transcreve um vídeo público do Facebook",
+        "description": "Envie a URL no campo url e escolha os arquivos com mp4, mp3 e transcription (true/false). Se omitir as flags, retorna os três.",
+        "consumes": ["application/json"],
+        "parameters": [
+          {
+            "in": "body",
+            "name": "facebook_data",
+            "required": true,
+            "schema": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "example": "https://www.facebook.com/ParoquiaNsLourdes/videos/1700654841455371",
+                  "description": "URL do vídeo público do Facebook."
+                },
+                "mp4": {"type": "boolean", "default": true, "description": "Incluir vídeo MP4 no ZIP."},
+                "mp3": {"type": "boolean", "default": true, "description": "Incluir áudio MP3 no ZIP."},
+                "transcription": {"type": "boolean", "default": true, "description": "Incluir transcrição TXT no ZIP."}
+              },
+              "required": ["url"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {"description": "ZIP com MP4 compactado, MP3 e TXT.", "schema": {"type": "file"}},
+          "400": {"description": "URL não fornecida."},
+          "500": {"description": "Erro ao baixar, compactar, extrair áudio ou transcrever."}
+        }
+      }
+    },
+    "/facebook_private": {
+      "post": {
+        "tags": ["Facebook - Vídeo Privado"],
+        "summary": "Baixa, compacta e transcreve um vídeo privado do Facebook",
+        "description": "Envie a URL no campo url e escolha os arquivos com mp4, mp3 e transcription (true/false). Se omitir as flags, retorna os três. O campo cookies recebe o caminho do arquivo de cookies.",
+        "consumes": ["application/json"],
+        "parameters": [
+          {
+            "in": "body",
+            "name": "facebook_private_data",
+            "required": true,
+            "schema": {
+              "type": "object",
+              "properties": {
+                "url": {"type": "string", "description": "URL do vídeo do Facebook."},
+                "cookies": {"type": "string", "example": "./cookies.txt", "description": "Caminho do arquivo de cookies Netscape."},
+                "mp4": {"type": "boolean", "default": true, "description": "Incluir vídeo MP4 no ZIP."},
+                "mp3": {"type": "boolean", "default": true, "description": "Incluir áudio MP3 no ZIP."},
+                "transcription": {"type": "boolean", "default": true, "description": "Incluir transcrição TXT no ZIP."}
+              },
+              "required": ["url", "cookies"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {"description": "ZIP com MP4 compactado, MP3 e TXT.", "schema": {"type": "file"}},
+          "400": {"description": "URL ausente ou arquivo de cookies não encontrado."},
+          "500": {"description": "Erro ao baixar, compactar, extrair áudio ou transcrever."}
         }
       }
     },
@@ -531,6 +637,60 @@
           "500": {
             "description": "Erro interno ao gerar QR Code."
           }
+        }
+      }
+    },
+    "/qrcode/email": {
+      "post": {
+        "tags": ["QR Code"],
+        "summary": "Gera QR Code Pix usando e-mail",
+        "consumes": ["multipart/form-data"],
+        "parameters": [
+          {"in": "formData", "name": "data", "type": "string", "required": true, "description": "E-mail usado como chave Pix."},
+          {"in": "formData", "name": "nome", "type": "string", "required": false, "description": "Nome do recebedor."},
+          {"in": "formData", "name": "cidade", "type": "string", "required": false, "description": "Cidade do recebedor."},
+          {"in": "formData", "name": "logo", "type": "file", "required": false, "description": "Logo opcional para o centro do QR Code."}
+        ],
+        "responses": {
+          "200": {"description": "Imagem PNG do QR Code Pix.", "schema": {"type": "file"}},
+          "400": {"description": "Campo ausente ou e-mail inválido."},
+          "500": {"description": "Erro ao gerar o QR Code."}
+        }
+      }
+    },
+    "/qrcode/documento": {
+      "post": {
+        "tags": ["QR Code"],
+        "summary": "Gera QR Code Pix usando CPF ou CNPJ",
+        "consumes": ["multipart/form-data"],
+        "parameters": [
+          {"in": "formData", "name": "data", "type": "string", "required": true, "description": "CPF com 11 dígitos ou CNPJ com 14 dígitos."},
+          {"in": "formData", "name": "nome", "type": "string", "required": false, "description": "Nome do recebedor."},
+          {"in": "formData", "name": "cidade", "type": "string", "required": false, "description": "Cidade do recebedor."},
+          {"in": "formData", "name": "logo", "type": "file", "required": false, "description": "Logo opcional para o centro do QR Code."}
+        ],
+        "responses": {
+          "200": {"description": "Imagem PNG do QR Code Pix.", "schema": {"type": "file"}},
+          "400": {"description": "Campo ausente ou documento com quantidade de dígitos inválida."},
+          "500": {"description": "Erro ao gerar o QR Code."}
+        }
+      }
+    },
+    "/qrcode/telefone": {
+      "post": {
+        "tags": ["QR Code"],
+        "summary": "Gera QR Code Pix usando telefone",
+        "consumes": ["multipart/form-data"],
+        "parameters": [
+          {"in": "formData", "name": "data", "type": "string", "required": true, "description": "Telefone com DDD: 10 dígitos (fixo) ou 11 dígitos (móvel)."},
+          {"in": "formData", "name": "nome", "type": "string", "required": false, "description": "Nome do recebedor."},
+          {"in": "formData", "name": "cidade", "type": "string", "required": false, "description": "Cidade do recebedor."},
+          {"in": "formData", "name": "logo", "type": "file", "required": false, "description": "Logo opcional para o centro do QR Code."}
+        ],
+        "responses": {
+          "200": {"description": "Imagem PNG do QR Code Pix.", "schema": {"type": "file"}},
+          "400": {"description": "Campo ausente ou telefone inválido."},
+          "500": {"description": "Erro ao gerar o QR Code."}
         }
       }
     },
